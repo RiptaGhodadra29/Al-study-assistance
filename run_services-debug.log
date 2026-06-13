@@ -1,0 +1,36 @@
++ set -euo pipefail
++++ dirname run_services.sh
+++ cd .
+++ pwd
++ ROOT_DIR=/Users/ripta/Downloads/ai-study-assistant
++ '[' 1 -eq 0 ']'
++ case "$1" in
++ MODE=ollama
++ mkdir -p /Users/ripta/Downloads/ai-study-assistant/logs
++ case "$MODE" in
++ start_ollama
++ echo 'Ensuring Ollama not already running on port 11434'
+Ensuring Ollama not already running on port 11434
++ command -v osascript
++ echo 'Attempting to quit Ollama.app if running...'
+Attempting to quit Ollama.app if running...
++ osascript -e 'tell application "Ollama" to quit'
++ true
+++ lsof -t -iTCP:11434 -sTCP:LISTEN
++ existing_pids=76599
++ '[' -n 76599 ']'
++ for p in '$existing_pids'
+++ ps -p 76599 -o args=
++ cmdline='/Applications/Ollama.app/Contents/Resources/ollama serve'
++ echo '/Applications/Ollama.app/Contents/Resources/ollama serve'
++ grep -qi ollama
++ echo 'Ollama already running (PID 76599): /Applications/Ollama.app/Contents/Resources/ollama serve — skipping start.'
+Ollama already running (PID 76599): /Applications/Ollama.app/Contents/Resources/ollama serve — skipping start.
++ retries=0
++ curl -sS http://127.0.0.1:11434/api/tags
++ '[' 0 -ge 12 ']'
++ echo 'Ollama HTTP API is up (existing process).'
+Ollama HTTP API is up (existing process).
++ return 0
++ echo 'Started requested services. Check logs/ for output if not using Terminal windows.'
+Started requested services. Check logs/ for output if not using Terminal windows.

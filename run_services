@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Lightweight wrapper to start all services with a single command.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+exec "$SCRIPT_DIR/run_services.sh" --all "$@"
