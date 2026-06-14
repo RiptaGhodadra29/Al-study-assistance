@@ -1,9 +1,14 @@
+import os
 import requests
 import json
 import re
 
-OLLAMA_URL = "http://localhost:11434/api/generate"
-MODEL_NAME = "llama3.2"
+# Host + model are configurable via environment so the setup/run scripts and
+# the backend always stay in sync. Defaults match setup.sh.
+OLLAMA_HOST = os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+MODEL_NAME = os.environ.get("OLLAMA_MODEL", "llama3.2")
+OLLAMA_URL = f"{OLLAMA_HOST}/api/generate"
+OLLAMA_TAGS_URL = f"{OLLAMA_HOST}/api/tags"
 
 def ask_ai(prompt: str, system: str = "") -> str:
     """Send a prompt to Ollama and get a response"""
@@ -28,6 +33,13 @@ def ask_ai(prompt: str, system: str = "") -> str:
         raise ConnectionError("Cannot connect to Ollama. Make sure Ollama is running: run 'ollama serve' in terminal.")
     except requests.exceptions.Timeout:
         raise TimeoutError("Ollama took too long to respond. Try a shorter question or smaller PDF.")
+    except requests.exceptions.HTTPError as e:
+        if e.response is not None and e.response.status_code == 404:
+            raise Exception(
+                f"Model '{MODEL_NAME}' is not installed in Ollama. "
+                f"Run: ollama pull {MODEL_NAME}"
+            )
+        raise Exception(f"AI error: {str(e)}")
     except Exception as e:
         raise Exception(f"AI error: {str(e)}")
 
@@ -152,10 +164,26 @@ def parse_flashcards(raw: str, num_cards: int) -> list:
 
     return cards[:num_cards]
 
+def list_models() -> list:
+    """Return the list of installed Ollama model names (empty if unreachable)."""
+    try:
+        response = requests.get(OLLAMA_TAGS_URL, timeout=5)
+        if response.status_code != 200:
+            return []
+        return [m.get("name", "") for m in response.json().get("models", [])]
+    except Exception:
+        return []
+
+def model_installed() -> bool:
+    """Check whether the configured model is available in Ollama."""
+    models = list_models()
+    # Match with or without an explicit ':latest' tag
+    return any(m == MODEL_NAME or m.split(":")[0] == MODEL_NAME.split(":")[0] for m in models)
+
 def check_ollama_status() -> bool:
     """Check if Ollama is running"""
     try:
-        response = requests.get("http://localhost:11434/api/tags", timeout=5)
+        response = requests.get(OLLAMA_TAGS_URL, timeout=5)
         return response.status_code == 200
-    except:
+    except Exception:
         return False

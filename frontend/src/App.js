@@ -1,92 +1,97 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
+import Sidebar from "./components/Sidebar";
+import Topbar from "./components/Topbar";
+import Landing from "./components/Landing";
+import Dashboard from "./components/Dashboard";
+import Progress from "./components/Progress";
 import Upload from "./components/Upload";
 import Chat from "./components/Chat";
 import Quiz from "./components/Quiz";
 import Flashcards from "./components/Flashcards";
 import "./styles.css";
 
-const TABS = [
-  { id: "upload", label: "📂 Upload", icon: "📂" },
-  { id: "chat", label: "💬 Chat", icon: "💬" },
-  { id: "quiz", label: "🧠 Quiz", icon: "🧠" },
-  { id: "flashcards", label: "🃏 Flashcards", icon: "🃏" },
-];
+const API = "http://localhost:8000";
 
 export default function App() {
-  const [tab, setTab] = useState("upload");
+  const [entered, setEntered] = useState(() => localStorage.getItem("asa_entered") === "1");
+  const [theme, setTheme] = useState(() => localStorage.getItem("asa_theme") || "dark");
+  const [tab, setTab] = useState("dashboard");
   const [notes, setNotes] = useState([]);
   const [selectedNote, setSelectedNote] = useState(null);
   const [status, setStatus] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const fetchNotes = async () => {
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("asa_theme", theme);
+  }, [theme]);
+
+  const toggleTheme = () => setTheme((t) => (t === "dark" ? "light" : "dark"));
+
+  const fetchNotes = useCallback(async () => {
     try {
-      const res = await fetch("http://localhost:8000/notes");
+      const res = await fetch(`${API}/notes`);
       const data = await res.json();
       setNotes(data.notes || []);
     } catch (e) {
       console.error("Could not fetch notes:", e);
     }
-  };
+  }, []);
 
-  const fetchStatus = async () => {
+  const fetchStatus = useCallback(async () => {
     try {
-      const res = await fetch("http://localhost:8000/status");
+      const res = await fetch(`${API}/status`);
       const data = await res.json();
       setStatus(data);
-    } catch (e) {
+    } catch {
       setStatus({ api: "offline", ollama: "unknown" });
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchNotes();
     fetchStatus();
-  }, []);
+    const id = setInterval(fetchStatus, 30000);
+    return () => clearInterval(id);
+  }, [fetchNotes, fetchStatus]);
 
   const deleteNote = async (id) => {
-    if (!window.confirm("Delete this PDF?")) return;
-    await fetch(`http://localhost:8000/notes/${id}`, { method: "DELETE" });
+    if (!window.confirm("Delete this document?")) return;
+    await fetch(`${API}/notes/${id}`, { method: "DELETE" });
     if (selectedNote?.id === id) setSelectedNote(null);
     fetchNotes();
   };
 
+  const enterApp = () => {
+    localStorage.setItem("asa_entered", "1");
+    setEntered(true);
+  };
+
+  if (!entered) {
+    return <Landing onLaunch={enterApp} theme={theme} onToggleTheme={toggleTheme} />;
+  }
+
   return (
-    <div className="app">
-      <header className="app-header">
-        <div className="header-left">
-          <div className="logo">🎓 AI Study Assistant</div>
-          <div className="subtitle">Upload PDFs · Chat · Quiz · Flashcards</div>
-        </div>
-        <div className="header-right">
-          {status && (
-            <div className="status-indicators">
-              <span className={`status-dot ${status.api === "running" ? "green" : "red"}`}>
-                API {status.api === "running" ? "✅" : "❌"}
-              </span>
-              <span className={`status-dot ${status.ollama === "connected" ? "green" : "red"}`}>
-                Ollama {status.ollama === "connected" ? "✅" : "❌"}
-              </span>
-            </div>
-          )}
-          {selectedNote && (
-            <div className="header-pdf">📑 {selectedNote.filename}</div>
-          )}
-        </div>
-      </header>
+    <div className="shell">
+      <div className={`overlay ${sidebarOpen ? "show" : ""}`} onClick={() => setSidebarOpen(false)} />
+      <Sidebar
+        tab={tab}
+        setTab={setTab}
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        noteCount={notes.length}
+      />
+      <div className="main">
+        <Topbar
+          tab={tab}
+          onMenu={() => setSidebarOpen(true)}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          status={status}
+          selectedNote={selectedNote}
+        />
 
-      <nav className="tab-nav">
-        {TABS.map(t => (
-          <button
-            key={t.id}
-            className={`tab-btn ${tab === t.id ? "active" : ""}`}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </nav>
-
-      <main className="app-main">
+        {tab === "dashboard" && <Dashboard setTab={setTab} notes={notes} selectedNote={selectedNote} />}
         {tab === "upload" && (
           <Upload
             notes={notes}
@@ -96,10 +101,11 @@ export default function App() {
             onDeleteNote={deleteNote}
           />
         )}
-        {tab === "chat" && <Chat selectedNote={selectedNote} />}
-        {tab === "quiz" && <Quiz selectedNote={selectedNote} />}
-        {tab === "flashcards" && <Flashcards selectedNote={selectedNote} />}
-      </main>
+        {tab === "chat" && <Chat selectedNote={selectedNote} setTab={setTab} />}
+        {tab === "quiz" && <Quiz selectedNote={selectedNote} setTab={setTab} />}
+        {tab === "flashcards" && <Flashcards selectedNote={selectedNote} setTab={setTab} />}
+        {tab === "progress" && <Progress />}
+      </div>
     </div>
   );
 }

@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+OLLAMA_MODEL="${OLLAMA_MODEL:-llama3.2}"
+OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 
 usage() {
   cat <<EOF
@@ -128,11 +130,34 @@ start_ollama() {
   fi
 }
 
+ensure_model() {
+  # Guarantee the configured model is installed so /ask never returns a
+  # '404 model not found'. Pulls it on first run if missing.
+  if ! command -v ollama >/dev/null 2>&1; then
+    echo "ollama not found in PATH — skipping model check." >&2
+    return 0
+  fi
+  # Make sure the API is reachable before querying models
+  retries=0
+  until curl -sf "$OLLAMA_HOST/api/tags" >/dev/null 2>&1 || [ $retries -ge 15 ]; do
+    sleep 1; retries=$((retries + 1))
+  done
+  if ollama list 2>/dev/null | awk '{print $1}' | grep -qE "^${OLLAMA_MODEL}(:|$)"; then
+    echo "Model '$OLLAMA_MODEL' is installed."
+  else
+    echo "Model '$OLLAMA_MODEL' missing — pulling now (~2GB, one time)..."
+    ollama pull "$OLLAMA_MODEL"
+    echo "Model '$OLLAMA_MODEL' pulled."
+  fi
+}
+
 start_backend() {
   echo "Ensuring backend not already running on port 8000"
+  pkill -f "uvicorn backend.main:app" 2>/dev/null || true
+  sleep 1
   stop_port 8000
   echo "Starting backend (logs -> logs/backend.log)"
-  start_in_terminal "bash -lc 'cd \"$ROOT_DIR/backend\" && source venv/bin/activate && exec uvicorn backend.main:app --reload --port 8000'"
+  start_in_terminal "bash -lc 'cd \"$ROOT_DIR\" && source backend/venv/bin/activate && OLLAMA_MODEL=\"$OLLAMA_MODEL\" OLLAMA_HOST=\"$OLLAMA_HOST\" exec uvicorn backend.main:app --reload --port 8000'"
 }
 
 start_frontend() {
@@ -146,14 +171,17 @@ case "$MODE" in
   all)
     start_ollama
     sleep 1
+    ensure_model
     start_backend
     sleep 1
     start_frontend
     ;;
   ollama)
     start_ollama
+    ensure_model
     ;;
   backend)
+    ensure_model
     start_backend
     ;;
   frontend)
