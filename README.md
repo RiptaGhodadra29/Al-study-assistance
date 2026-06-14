@@ -18,32 +18,6 @@ Upload any PDF and instantly **chat with it, summarize it, generate quizzes, and
 
 ---
 
-## � Screenshots
-
-> Drop your images into `docs/screenshots/` using the filenames below and they'll render here.
-
-| Landing | Dashboard |
-|---|---|
-| ![Landing page](docs/screenshots/landing.png) | ![Dashboard](docs/screenshots/dashboard.png) |
-
-| AI Chat | Quiz |
-|---|---|
-| ![AI Chat](docs/screenshots/chat.png) | ![Quiz](docs/screenshots/quiz.png) |
-
-| Flashcards | Progress |
-|---|---|
-| ![Flashcards](docs/screenshots/flashcards.png) | ![Progress](docs/screenshots/progress.png) |
-
-**Demo (GIF):**
-
-![App demo](docs/screenshots/demo.gif)
-
-<!-- Light/Dark mode -->
-| Dark mode | Light mode |
-|---|---|
-| ![Dark mode](docs/screenshots/dark-mode.png) | ![Light mode](docs/screenshots/light-mode.png) |
-
----
 
 ## � Quick Start (2 commands)
 
