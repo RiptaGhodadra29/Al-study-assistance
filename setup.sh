@@ -1,145 +1,187 @@
 #!/usr/bin/env bash
+# ============================================================================
+#  StudyAI — One-shot setup
+#  Installs EVERY dependency the project needs so it runs in one go.
+#
+#  Usage:
+#     ./setup.sh                 # install everything (recommended)
+#     ./setup.sh --no-ollama     # skip Ollama install + model pull
+#     OLLAMA_MODEL=mistral ./setup.sh   # use a different model
+#
+#  Dependencies handled by this script
+#  -----------------------------------
+#   System tools (must exist / auto-checked):
+#     - python3 (>= 3.10)
+#     - node    (>= 18)  + npm
+#     - curl
+#     - ollama  (auto-installed on macOS/Linux if missing)
+#
+#   Backend Python packages (backend/requirements.txt):
+#     fastapi, uvicorn, python-multipart, requests, PyPDF2, pdfplumber
+#
+#   Frontend npm packages (frontend/package.json):
+#     react, react-dom, react-scripts, lucide-react, web-vitals, testing libs
+#
+#   AI model (pulled via Ollama, ~2GB):
+#     ${OLLAMA_MODEL:-llama3.2}
+# ============================================================================
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+OLLAMA_MODEL="${OLLAMA_MODEL:-llama3.2}"
+OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
+WITH_OLLAMA=1
 
-usage() {
-  cat <<EOF
-Usage: $0 [--pull-ollama|--no-ollama]
-
-Automates project setup:
-  - checks for Python, Node, npm, and Ollama
-  - creates backend virtualenv and installs Python deps
-  - runs npm install in frontend
-  - optionally runs 'ollama pull llama3.2'
-
-Flags:
-  --pull-ollama   Attempt to pull llama3.2 via ollama (requires ollama installed)
-  --no-ollama     Skip any ollama checks/pull
-  -h|--help       Show this help
-EOF
-}
-
-PULL_OLLAMA=auto
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --pull-ollama) PULL_OLLAMA=yes; shift ;;
-    --no-ollama) PULL_OLLAMA=no; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "Unknown arg: $1"; usage; exit 1 ;;
+for arg in "$@"; do
+  case "$arg" in
+    --no-ollama) WITH_OLLAMA=0 ;;
+    -h|--help)
+      sed -n '2,40p' "$0"; exit 0 ;;
+    *) echo "Unknown arg: $arg"; exit 1 ;;
   esac
 done
 
-check_cmd() {
-  if ! command -v "$1" >/dev/null 2>&1; then
-    echo "Missing: $1" >&2
-    return 1
-  fi
-}
+# ---------- pretty logging ----------
+info()  { printf "\033[1;36m▸ %s\033[0m\n" "$*"; }
+ok()    { printf "\033[1;32m✓ %s\033[0m\n" "$*"; }
+warn()  { printf "\033[1;33m! %s\033[0m\n" "$*"; }
+err()   { printf "\033[1;31m✗ %s\033[0m\n" "$*" >&2; }
+have()  { command -v "$1" >/dev/null 2>&1; }
 
-echo "Starting setup in: $ROOT_DIR"
+echo "============================================================"
+echo "  StudyAI setup — $ROOT_DIR"
+echo "  Model: $OLLAMA_MODEL"
+echo "============================================================"
 
-echo "Checking system dependencies..."
-PY_OK=0
-if check_cmd python3; then
-  PY_VER=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")') || true
-  echo "Found python3: $PY_VER"
-  # Require 3.10+
-  PY_MAJOR=$(echo "$PY_VER" | cut -d. -f1)
-  PY_MINOR=$(echo "$PY_VER" | cut -d. -f2)
+# ---------------------------------------------------------------------------
+# 1. System dependency checks
+# ---------------------------------------------------------------------------
+info "Checking system dependencies..."
+FATAL=0
+
+if have python3; then
+  PY_VER=$(python3 -c 'import sys;print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+  PY_MAJOR=${PY_VER%%.*}; PY_MINOR=${PY_VER##*.}
   if [ "$PY_MAJOR" -lt 3 ] || { [ "$PY_MAJOR" -eq 3 ] && [ "$PY_MINOR" -lt 10 ]; }; then
-    echo "Python 3.10+ required. Please install/upgrade Python." >&2
-    PY_OK=1
+    err "Python 3.10+ required (found $PY_VER). Install from https://www.python.org/downloads/"; FATAL=1
+  else
+    ok "python3 $PY_VER"
   fi
 else
-  echo "python3 not found. Install Python 3.10+ from https://www.python.org/downloads/" >&2
-  PY_OK=1
+  err "python3 not found. Install Python 3.10+ from https://www.python.org/downloads/"; FATAL=1
 fi
 
-if check_cmd node; then
-  NODE_VER=$(node -v | sed 's/^v//')
-  NODE_MAJOR=$(echo "$NODE_VER" | cut -d. -f1)
-  echo "Found node: v$NODE_VER"
-  if [ "$NODE_MAJOR" -lt 18 ]; then
-    echo "Node 18+ recommended. Please upgrade Node.js." >&2
-  fi
+if have node; then
+  NODE_MAJOR=$(node -v | sed 's/^v//' | cut -d. -f1)
+  [ "$NODE_MAJOR" -lt 18 ] && warn "Node 18+ recommended (found $(node -v))." || ok "node $(node -v)"
 else
-  echo "node not found. Install Node.js from https://nodejs.org/" >&2
+  err "node not found. Install Node.js 18+ from https://nodejs.org/"; FATAL=1
 fi
 
-if ! check_cmd npm; then
-  echo "npm not found. Install Node.js (npm bundled)." >&2
+have npm  && ok "npm $(npm -v)"  || { err "npm not found (bundled with Node.js)."; FATAL=1; }
+have curl && ok "curl present"   || { err "curl not found. Please install curl."; FATAL=1; }
+
+if [ "$FATAL" -ne 0 ]; then
+  err "Fix the missing system dependencies above and re-run ./setup.sh"; exit 1
 fi
 
-if check_cmd ollama; then
-  echo "Found ollama"
-  if [ "$PULL_OLLAMA" = "auto" ]; then
-    read -r -p "ollama found. Pull llama3.2 now? [y/N]: " resp || true
-    case "$resp" in
-      [Yy]*) PULL_OLLAMA=yes ;;
-      *) PULL_OLLAMA=no ;;
-    esac
+# ---------------------------------------------------------------------------
+# 2. Ollama install (auto on macOS/Linux)
+# ---------------------------------------------------------------------------
+if [ "$WITH_OLLAMA" -eq 1 ]; then
+  if have ollama; then
+    ok "ollama present"
+  else
+    warn "ollama not found — installing..."
+    if [ "$(uname -s)" = "Darwin" ] && have brew; then
+      brew install ollama || true
+    else
+      curl -fsSL https://ollama.com/install.sh | sh || true
+    fi
+    if have ollama; then ok "ollama installed"; else
+      err "Could not auto-install Ollama. Install from https://ollama.com/download then re-run."; exit 1
+    fi
   fi
-else
-  echo "ollama not found. Skipping ollama steps." 
-  PULL_OLLAMA=no
 fi
 
-if [ "$PY_OK" -ne 0 ]; then
-  echo "Please fix Python installation and re-run the script." >&2
-  exit 1
-fi
-
-echo "Setting up backend virtualenv and Python dependencies..."
+# ---------------------------------------------------------------------------
+# 3. Backend: virtualenv + Python deps
+# ---------------------------------------------------------------------------
+info "Setting up backend (Python venv + dependencies)..."
 cd "$ROOT_DIR/backend"
-if [ ! -d "venv" ]; then
-  echo "Creating virtualenv in backend/venv"
-  python3 -m venv venv
-else
-  echo "Virtualenv already exists at backend/venv"
-fi
-
-echo "Installing Python packages into backend/venv..."
-# Activate in subshell so the parent shell isn't modified
+[ -d venv ] || python3 -m venv venv
+# shellcheck disable=SC1091
 source venv/bin/activate
+python -m pip install --upgrade pip >/dev/null
 if [ -f requirements.txt ]; then
-  pip install --upgrade pip
   pip install -r requirements.txt
 else
-  pip install --upgrade pip
   pip install fastapi uvicorn python-multipart requests PyPDF2 pdfplumber
 fi
 deactivate
+ok "Backend dependencies installed (backend/venv)"
 
-echo "Setting up frontend dependencies..."
+# ---------------------------------------------------------------------------
+# 4. Frontend: npm deps (includes lucide-react)
+# ---------------------------------------------------------------------------
+info "Setting up frontend (npm install)..."
 cd "$ROOT_DIR/frontend"
-if [ -f package.json ]; then
-  npm install
-else
-  echo "No package.json found in frontend/. If you need to create a React app, run: npx create-react-app . --template minimal" >&2
+npm install
+ok "Frontend dependencies installed (frontend/node_modules)"
+
+# ---------------------------------------------------------------------------
+# 5. Ollama: ensure server is up, then pull + verify the model
+#    (this is the step that prevents the '404 model not found' error)
+# ---------------------------------------------------------------------------
+if [ "$WITH_OLLAMA" -eq 1 ]; then
+  info "Ensuring Ollama server is running..."
+  TMP_SERVE_PID=""
+  if ! curl -sf "$OLLAMA_HOST/api/tags" >/dev/null 2>&1; then
+    nohup ollama serve >/tmp/studyai-ollama-setup.log 2>&1 &
+    TMP_SERVE_PID=$!
+    for _ in $(seq 1 20); do
+      curl -sf "$OLLAMA_HOST/api/tags" >/dev/null 2>&1 && break
+      sleep 1
+    done
+  fi
+
+  if curl -sf "$OLLAMA_HOST/api/tags" >/dev/null 2>&1; then
+    ok "Ollama server reachable"
+    info "Checking for model '$OLLAMA_MODEL'..."
+    if ollama list 2>/dev/null | awk '{print $1}' | grep -qE "^${OLLAMA_MODEL}(:|$)"; then
+      ok "Model '$OLLAMA_MODEL' already installed"
+    else
+      warn "Model '$OLLAMA_MODEL' not found — pulling now (~2GB, one time)..."
+      ollama pull "$OLLAMA_MODEL"
+      ok "Model '$OLLAMA_MODEL' pulled"
+    fi
+    # Final verification so we fail loudly here rather than at runtime
+    if ollama list 2>/dev/null | awk '{print $1}' | grep -qE "^${OLLAMA_MODEL}(:|$)"; then
+      ok "Verified model '$OLLAMA_MODEL' is ready"
+    else
+      err "Model '$OLLAMA_MODEL' still missing after pull. Try manually: ollama pull $OLLAMA_MODEL"
+    fi
+  else
+    warn "Could not reach Ollama server to pull the model."
+    warn "Start it later with 'ollama serve' then run: ollama pull $OLLAMA_MODEL"
+  fi
+
+  # Stop the temporary server we started just for the pull
+  if [ -n "$TMP_SERVE_PID" ]; then
+    kill "$TMP_SERVE_PID" >/dev/null 2>&1 || true
+  fi
 fi
 
-if [ "$PULL_OLLAMA" = "yes" ]; then
-  echo "Pulling llama3.2 via ollama (may take a while)..."
-  ollama pull llama3.2
-  echo "Pull complete. Test with: ollama run llama3.2" 
-fi
+# ---------------------------------------------------------------------------
+# 6. Make run script executable
+# ---------------------------------------------------------------------------
+chmod +x "$ROOT_DIR/run_services.sh" 2>/dev/null || true
 
-echo "Making helper scripts executable"
-if [ -f "$ROOT_DIR/run_services.sh" ]; then
-  chmod +x "$ROOT_DIR/run_services.sh" || true
-fi
-if [ -f "$ROOT_DIR/run_services" ]; then
-  chmod +x "$ROOT_DIR/run_services" || true
-fi
-
-cat <<EOF
-Setup complete.
-
-Next steps:
-- Start Ollama (if you haven't): ollama serve
-- Start backend: cd backend && source venv/bin/activate && uvicorn main:app --reload --port 8000
-- Start frontend: cd frontend && npm start
-
-To run this script again: chmod +x setup.sh && ./setup.sh
-EOF
+echo "============================================================"
+ok "Setup complete!"
+echo ""
+echo "  Start the whole app with ONE command:"
+echo "     ./run_services.sh"
+echo ""
+echo "  Then open the frontend (usually http://localhost:3000)."
+echo "============================================================"

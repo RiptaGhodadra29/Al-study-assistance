@@ -46,9 +46,16 @@ def root():
 @app.get("/status")
 def status():
     ollama_ok = ai_service.check_ollama_status()
+    model_ok = ai_service.model_installed() if ollama_ok else False
     return {
         "api": "running",
-        "ollama": "connected" if ollama_ok else "not running - start with: ollama serve"
+        "ollama": "connected" if ollama_ok else "not running - start with: ollama serve",
+        "model": ai_service.MODEL_NAME,
+        "model_ready": model_ok,
+        "model_note": None if model_ok else (
+            f"Model '{ai_service.MODEL_NAME}' not installed. Run: ollama pull {ai_service.MODEL_NAME}"
+            if ollama_ok else "Ollama not reachable."
+        ),
     }
 
 @app.post("/upload")
